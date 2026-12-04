@@ -34,6 +34,24 @@ export function publicEvent(event) {
     case 'maintenance-close':
       outcome = event.body.outcome;
       break;
+    case 'migration-proposal':
+      outcome = { subject: event.body.subject, phases: event.body.request.commitment.phases };
+      break;
+    case 'migration-commitment':
+      outcome = { id: event.body.id, subject: event.body.subject, proposalSequence: event.body.proposalSequence };
+      break;
+    case 'migration-review':
+      outcome = { decision: event.body.request.decision, proposalSequence: event.body.proposalSequence };
+      break;
+    case 'capability':
+      outcome = event.body.summary;
+      break;
+    case 'version-anomaly':
+      outcome = { snapshot: event.body.snapshot };
+      break;
+    case 'version-anomaly-close':
+      outcome = { decision: event.body.request.decision, evidenceIds: event.body.evidenceIds };
+      break;
     default:
       throw new Error('未知审计事件');
   }
@@ -82,9 +100,27 @@ function replayOperation(projection, kind, body, at) {
     'finding-close': 'finding-resolve',
     maintenance: 'maintenance-book',
     'maintenance-close': 'maintenance-close',
+    'migration-proposal': 'migration-propose',
+    'migration-review': 'migration-resolve',
+    'version-anomaly': 'anomaly-open',
+    'version-anomaly-close': 'anomaly-resolve',
   };
   if (kind === 'observation') projection.write('ingest', body.receipt, at);
-  else if (kind === 'policy') projection.write(body.origin === 'initialize' ? 'initialize' : 'policy-resolve', body.request, at);
+  else if (kind === 'capability') projection.write('capability-ingest', body.receipt, at);
+  else if (kind === 'migration-commitment') {
+    // An approval emits both the commitment and its review; replay both here and
+    // let the paired review event become a no-op.
+    projection.write('migration-propose', body.proposalRequest, at);
+    projection.write('migration-resolve', body.reviewRequest, at);
+  } else if (kind === 'migration-review') {
+    // Already recreated by migration-commitment for approvals; rejected reviews
+    // carry their own request and have no derived commitment event.
+    if (!projection.page(body.proposalSequence - 1, 2)
+      .some((entry) => entry.kind === 'migration-review' && entry.subject === body.request.id)) {
+      projection.write('migration-propose', body.proposalRequest, at);
+      projection.write('migration-resolve', body.request, at);
+    }
+  } else if (kind === 'policy') projection.write(body.origin === 'initialize' ? 'initialize' : 'policy-resolve', body.request, at);
   else {
     requireThat(Object.hasOwn(actions, kind), 'unknown_event', '审计中存在未知事件');
     projection.write(actions[kind], body.request, at);

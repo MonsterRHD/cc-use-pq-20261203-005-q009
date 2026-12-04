@@ -1,6 +1,7 @@
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { iso, minute, sha256 } from '../src/contracts/value.mjs';
 import { messageFor } from '../src/observations/receipt.mjs';
+import { capabilityMessageFor } from '../src/migration/capability.mjs';
 
 export const start = Date.parse('2026-11-30T07:00:00.000Z');
 export const at = (offset) => start + offset * minute;
@@ -18,7 +19,11 @@ export const anchors = { recent: keyId('root-current'), legacy: keyId('root-lega
 export function signer() {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const encoded = publicKey.export({ type: 'spki', format: 'der' }).toString('base64url');
-  return { encoded, envelope(body) { return { body, signature: sign(null, messageFor(body), privateKey).toString('base64url') }; } };
+  return {
+    encoded,
+    privateKey,
+    envelope(body) { return { body, signature: sign(null, messageFor(body), privateKey).toString('base64url') }; },
+  };
 }
 
 export function policy(west, east, changes = {}) {
@@ -76,4 +81,40 @@ export function observation(id, capture, options = {}) {
 
 export function clone(value) {
   return structuredClone(value);
+}
+
+export function capabilityBody(id, options = {}) {
+  const scope = options.scope ?? scopes.current;
+  return {
+    id,
+    observer: options.observer ?? 'desk-west',
+    scope,
+    service: scope.service,
+    phase: options.phase ?? 'pilot',
+    role: options.role ?? 'terminal',
+    versions: options.versions ?? ['TLSv1.2', 'TLSv1.3'],
+    enabled: options.enabled ?? ['TLSv1.2', 'TLSv1.3'],
+    deployedAt: options.deployedAt ?? time(10),
+  };
+}
+
+export function capabilityEnvelope(signerOrKey, id, options = {}) {
+  const body = capabilityBody(id, options);
+  const privateKey = signerOrKey.privateKey ?? signerOrKey;
+  return { body, signature: sign(null, capabilityMessageFor(body), privateKey).toString('base64url') };
+}
+
+export function commitment(id = 'migrate-current', scope = scopes.current, changes = {}) {
+  return {
+    id,
+    operator: 'planner',
+    commitment: {
+      scope,
+      phases: [
+        { id: 'pilot', startAt: time(10) },
+        { id: 'cutover', startAt: time(30) },
+      ],
+      ...changes,
+    },
+  };
 }

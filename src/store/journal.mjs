@@ -16,6 +16,8 @@ const schema = `
   CREATE INDEX IF NOT EXISTS journal_kind_time ON journal(kind, at, seq);
   CREATE UNIQUE INDEX IF NOT EXISTS unique_observation
       ON journal(json_extract(body,'$.receipt.body.id')) WHERE kind='observation';
+  CREATE UNIQUE INDEX IF NOT EXISTS unique_capability
+      ON journal(json_extract(body,'$.receipt.body.id')) WHERE kind='capability';
 `;
 
 const stored = (row) => row ? { ...row, body: JSON.parse(row.body) } : null;
@@ -105,6 +107,12 @@ export class Journal {
   observation(id) {
     return stored(this.#db.prepare(
       "SELECT * FROM journal WHERE kind='observation' AND json_extract(body,'$.receipt.body.id')=?",
+    ).get(id));
+  }
+
+  capability(id) {
+    return stored(this.#db.prepare(
+      "SELECT * FROM journal WHERE kind='capability' AND json_extract(body,'$.receipt.body.id')=?",
     ).get(id));
   }
 
